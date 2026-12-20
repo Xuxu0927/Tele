@@ -3,6 +3,22 @@
 <!-- taken from 
 https://github.com/squidfunk/mkdocs-material/blob/master/src/partials/source-file.html -->
 
+{% if page.file.src_uri.endswith('/index.md') and page.parent %}
+  {% set updates = namespace(pages=[]) %}
+  {% for item in nav.pages if item != page and item.meta.git_revision_date_localized_raw_iso_datetime %}
+    {% if page.parent in item.ancestors %}
+      {% set updates.pages = updates.pages + [item] %}
+    {% endif %}
+  {% endfor %}
+  {% if updates.pages %}
+    <h2>最近更新</h2>
+    <ul>
+      {% for item in (updates.pages | sort(attribute='meta.git_revision_date_localized_raw_iso_datetime', reverse=true))[:3] %}
+        <li><a href="{{ item.url | url }}">{{ item.title | e }}</a> · <small>{{ item.meta.git_revision_date_localized_raw_iso_date }}</small></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+{% endif %}
 <hr />
 <div class="md-source-file">
     <small>

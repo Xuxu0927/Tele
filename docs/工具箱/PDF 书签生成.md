@@ -1,6 +1,18 @@
-# 书签
+---
+tags: [工具箱, Python]
+---
 
-```
+# PDF 书签生成
+
+## 使用方法
+
+将下面的脚本保存为 Python 文件，安装 `pypdf`，按教材目录修改 `catalog`。先确认输入和输出文件名不同，并避免覆盖已有文件。
+
+`OFFSET` 等于正文第一页在 PDF 中的页码减一。示例中第 12 页对应正文第一页，所以填 11。如果正文从 PDF 第 27 页开始，应填 26。
+
+## 示例脚本
+
+```python
 from pypdf import PdfWriter
 
 # =====================配置区=====================
@@ -229,7 +241,7 @@ def add_pdf_bookmark():
         pdf_page_index = book_page + OFFSET - 1
 
         if level == 1:
-            # 一级章：父级节点，设置默认折叠 open=False
+            # 一级章：父级节点，默认展开
             item = writer.add_outline_item(
                 title, pdf_page_index, parent=None, is_open=True
             )
@@ -237,7 +249,7 @@ def add_pdf_bookmark():
             parent_section = None  # 切换章节时重置二级父节点
 
         elif level == 2:
-            # 二级节：父级节点，设置默认折叠 open=False
+            # 二级节：父级节点，默认展开
             item = writer.add_outline_item(
                 title, pdf_page_index, parent=parent_chapter, is_open=True
             )
@@ -253,13 +265,11 @@ def add_pdf_bookmark():
     with open(OUTPUT_PDF, "wb") as out_file:
         writer.write(out_file)
 
-    print(f"✅ 全部父级书签默认折叠设置完成！")
+    print(f"✅ 已生成分级书签。")
     print(f"📄 输出文件：{OUTPUT_PDF}")
 
 
 if __name__ == "__main__":
     add_pdf_bookmark()
-    
-根据目录更新代码 其中第一页对应pdf第27页
-```
 
+```
