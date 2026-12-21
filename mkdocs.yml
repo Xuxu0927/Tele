@@ -36,7 +36,7 @@ theme:
     - navigation.tracking # URL跟随滚动锚点
 
     - toc.follow # 目录跟随滚动
-  # - navigation.expand # 打开Tab时左侧目录全部展开
+    - navigation.expand # 打开分类时自动展开左侧目录
     - search.suggest # 搜索输入一些字母时推荐补全整个单词
     - search.highlight # 搜索出的文章关键词加入高亮
     - search.share # 将搜索结果分享
