@@ -31,3 +31,11 @@
 ## Agent
 
 [五道口纳什投稿视频-五道口纳什视频分享-哔哩哔哩视频](https://space.bilibili.com/59807853/upload/video)
+
+[Agentic Design Patterns | 《Agentic Design Patterns》中文翻译项目 - 系统介绍 AI Agent 系统的各种设计模式](https://adp.xindoo.xyz/)
+
+[Agent Interview面试100题](https://bigkunlun.github.io/Agent-Interview-100/)
+
+## AI Infra
+
+[bojieli/ai-infra-book: 《深入理解 AI Infra：量化分析与系统设计》（李博杰 著）开源书稿：从硬件约束和模型架构出发，量化推导 LLM 推理与训练系统设计。含全书正文、PDF、配套计算工具与实验](https://github.com/bojieli/ai-infra-book)
