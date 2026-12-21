@@ -1,5 +1,5 @@
 ---
-tags: [电子通信]
+comments: false
 ---
 
 # 电子通信

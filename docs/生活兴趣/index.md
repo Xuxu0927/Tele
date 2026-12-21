@@ -1,5 +1,5 @@
 ---
-tags: [生活兴趣]
+comments: false
 ---
 
 # 生活兴趣

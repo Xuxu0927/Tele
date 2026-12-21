@@ -1,5 +1,5 @@
 ---
-tags: [通识学习]
+comments: false
 ---
 
 # 通识学习

@@ -61,8 +61,8 @@ extra:
 plugins:
   - redirects:
       redirect_maps:
-        数学/index.md: 数理基础/index.md#math
-        物理/index.md: 数理基础/index.md#physics
+        数学/index.md: 数理基础/index.md
+        物理/index.md: 数理基础/index.md
         娱乐/index.md: 生活兴趣/影视.md
         电子通信/计算机网络.md: 计算机/计算机网络.md
         计算机/AI.md: 计算机/人工智能.md

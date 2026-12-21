@@ -1,5 +1,5 @@
 ---
-tags: [数理基础]
+comments: false
 ---
 
 # 数理基础
