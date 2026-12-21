@@ -52,61 +52,6 @@ class ManualNavigationTests(unittest.TestCase):
         core = MkDocsCore()
         return core, TreeDataAdapter(core.get_merged_tree_data())
 
-    def test_cross_folder_group_survives_and_new_page_uses_category_index(self):
-        self.article('course/index.md')
-        self.article('tools/index.md')
-        self.article('course/new.md')
-        self.config.write_text("""nav:
-- 课程:
-  - 首页: course/index.md
-- 工具:
-  - 首页: tools/index.md
-  - 示例:
-    - 教程: course/lesson.md
-""", encoding='utf-8')
-        core, tree = self.load()
-        self.assertEqual(tree.get_children('course'), ['course/index.md', 'course/new.md'])
-        core.save_to_yaml(tree)
-        _, again = self.load()
-        group = again.get_children('tools')[1]
-        self.assertEqual(again.get_children(group), ['course/lesson.md'])
-        self.assertEqual(again.nodes[group]['name'], '示例')
-
-    def test_preview_reports_stale_and_duplicate_paths_without_writing(self):
-        self.config.write_text('nav: [course/lesson.md, course/lesson.md, gone.md]', encoding='utf-8')
-        before = self.config.read_bytes()
-        core, tree = self.load()
-        self.assertIn('gone.md', str(core.issues))
-        self.assertIn('重复', str(core.issues))
-        self.assertEqual(core.preview(tree), [{'lesson': 'course/lesson.md'}])
-        self.assertEqual(self.config.read_bytes(), before)
-
-    def test_new_group_is_preserved_and_empty_groups_are_rejected(self):
-        core, tree = self.load()
-        group = core.new_group('练习')
-        tree.nodes['course']['children'].append(group)
-        tree.nodes[group['id']] = group
-        with self.assertRaises(ValueError):
-            core.save_to_yaml(tree)
-        group['children'].append(tree.nodes['course']['children'].pop(0))
-        core.save_to_yaml(tree)
-        self.assertEqual(yaml.safe_load(self.config.read_text('utf8'))['nav'],
-                         [{'课程': [{'练习': [{'课程': 'course/lesson.md'}]}]}])
-
-    def test_external_navigation_change_is_preserved(self):
-        core, tree = self.load()
-        self.config.write_text('nav: [other.md]', encoding='utf-8')
-        with self.assertRaises(ValueError):
-            core.save_to_yaml(tree)
-        self.assertEqual(self.config.read_text('utf8'), 'nav: [other.md]')
-
-    def test_missing_tree_page_cannot_be_saved(self):
-        self.article('other.md')
-        core, tree = self.load()
-        tree.roots.remove('other.md')
-        with self.assertRaises(ValueError):
-            core.save_to_yaml(tree)
-
     def test_flattened_alias_is_recognized_as_existing_after_reload(self):
         core, tree = self.load()
         self.assertEqual(tree.nodes['course']['name'], '课程')

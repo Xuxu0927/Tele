@@ -1,6 +1,5 @@
 """Manual Markdown navigation saved to the project's mkdocs.yml."""
 
-from collections import Counter
 import os
 import re
 import shutil
@@ -23,8 +22,6 @@ class NavigationModel:
         self.meta_map = {}
         self.known_paths = set()
         self._loaded = False
-        self.issues = []
-        self._serial = 0
 
     @staticmethod
     def _natural_sort(value):
@@ -91,12 +88,37 @@ class NavigationModel:
         self.meta_map[item_id] = node
         return node
 
-    def new_group(self, name):
-        name = name.strip()
-        if not name:
-            raise ValueError('分组名称不能为空。')
-        self._serial += 1
-        return self._node(f'group:{self._serial}', name, 'group')
+    def _merge(self, history, disk, *, add_new=True):
+        result = []
+        for saved in history:
+            references = list(self._references(saved))
+            match = next((key for key in disk if references and all(
+                ref == key or ref.startswith(key + '/') for ref in references)), None)
+            if match is not None:
+                data = disk.pop(match)
+                node = self._node(match, saved['name'], data['type'], path=saved.get('path') if data['type'] == 'file' else None)
+                if data['type'] == 'dir':
+                    children = [saved] if 'path' in saved else saved['children']
+                    node['children'] = self._merge(children, data['children'])
+                result.append(node)
+            elif saved['children']:
+                children = self._merge(saved['children'], disk, add_new=False)
+                if children:
+                    result.append(self._node(f'group:{len(self.meta_map)}', saved['name'], 'group', children=children))
+            elif 'path' in saved:
+                target = saved['path']
+                if urlsplit(target).scheme or target.startswith(('/', '#')) or (
+                    Path(urlsplit(target).path).suffix.lower() != '.md' and (self.docs_dir / urlsplit(target).path).is_file()
+                ):
+                    result.append(self._node(f'link:{len(self.meta_map)}', saved['name'], 'link', path=target))
+        if add_new:
+            for item_id, data in list(disk.items()):
+                node = self._node(item_id, '首页' if Path(item_id).name == 'index.md' else data['name'], data['type'])
+                if data['type'] == 'dir':
+                    node['children'] = self._merge([], data['children'])
+                result.append(node)
+            disk.clear()
+        return result
 
     def get_merged_tree_data(self):
         if not self.docs_dir.is_dir():
@@ -104,84 +126,12 @@ class NavigationModel:
         _, config = self._read_config()
         history = self._history(config.get('nav') or [])
         disk = self._scan(self.docs_dir)
-        self.known_paths = {path for item in history for path in self._references(item)}
-        self.meta_map = {}
-        self.issues = []
-        files = {}
-        folders = {}
-
-        def collect(items):
-            for key, data in items.items():
-                if data['type'] == 'file':
-                    files[key] = data
-                else:
-                    collect(data['children'])
-
-        collect(disk)
-        self.scanned = set(files)
-        # A category's own index anchors new files, even after cross-category moves.
-        def restore(saved, top=False):
-            name = saved['name']
-            if 'path' in saved:
-                target = saved['path']
-                url = urlsplit(target)
-                key = url.path
-                if url.scheme or target.startswith(('/', '#')) or (
-                    Path(key).suffix.lower() != '.md' and (self.docs_dir / key).is_file()
-                ):
-                    return self._node(f'link:{len(self.meta_map)}', name, 'link', path=target)
-                if key not in files:
-                    self.issues.append(('重复引用：' if key in self.scanned else '失效路径：') + key)
-                    return None
-                files.pop(key)
-                page = self._node(key, name, 'file', path=target)
-                folder = key.split('/')[0]
-                if top and '/' in key and folder not in folders and refs_count[folder] == 1:
-                    return category(folder, name, [page], flatten=True)
-                return page
-
-            children = [node for child in saved['children'] if (node := restore(child))]
-            if not children:
-                return None
-            if top:
-                folder = next((n['id'].split('/')[0] for n in children
-                               if n['id'].endswith('/index.md') and n['id'].count('/') == 1), None)
-                refs = {ref.split('/')[0] for ref in self._references(saved)}
-                if not folder and len(refs) == 1:
-                    candidate = next(iter(refs))
-                    if candidate in disk and disk[candidate]['type'] == 'dir' and (
-                        name == candidate or refs_count[candidate] == 1
-                    ) and candidate + '/index.md' not in self.known_paths:
-                        folder = candidate
-                if folder and folder not in folders:
-                    return category(folder, name, children)
-            group = self.new_group(name)
-            group['children'] = children
-            return group
-
-        def category(key, name, children, flatten=False):
-            node = self._node(key, name, 'dir', children=children)
-            node['flatten'] = flatten
-            folders[key] = node
-            return node
-
-        refs_count = Counter(folder for item in history for folder in
-                             {ref.split('/')[0] for ref in self._references(item)})
-        roots = [node for item in history if (node := restore(item, top=True))]
-        for key, data in files.items():
-            siblings = roots
-            parts = key.split('/')
-            for depth, part in enumerate(parts[:-1], 1):
-                folder = '/'.join(parts[:depth])
-                if folder not in folders:
-                    siblings.append(category(folder, part, [], flatten=True))
-                siblings = folders[folder]['children']
-            is_index = parts[-1] == 'index.md'
-            page = self._node(key, '首页' if is_index else data['name'], 'file')
-            siblings.insert(0 if is_index else len(siblings), page)
-        self._loaded_nav = config.get('nav')
+        known_paths = {path for item in history for path in self._references(item)}
+        self.meta_map.clear()
+        self.known_paths = known_paths
+        result = self._merge(history, disk)
         self._loaded = True
-        return roots
+        return result
 
     def rename_item(self, item_id, name):
         name = name.strip()
@@ -190,21 +140,20 @@ class NavigationModel:
         node = self.meta_map[item_id]
         changed = [item_id]
         # A folder containing one page is displayed as that page on the site.
-        if node.get('flatten') and len(node['children']) == 1 and node['children'][0]['type'] == 'file':
+        if node['type'] == 'dir' and len(node['children']) == 1 and node['children'][0]['type'] == 'file':
             changed.append(node['children'][0]['id'])
         elif node['type'] == 'file':
             for parent in self.meta_map.values():
-                if parent.get('flatten') and len(parent['children']) == 1 and parent['children'][0]['id'] == item_id:
+                if parent['type'] == 'dir' and len(parent['children']) == 1 and parent['children'][0]['id'] == item_id:
                     changed.append(parent['id'])
                     break
         for changed_id in changed:
             self.meta_map[changed_id]['name'] = name
         return changed
 
-    def preview(self, tree):
+    def save_to_yaml(self, tree):
         if not self._loaded:
             raise ValueError('请先成功读取目录，再保存导航。')
-        seen = set()
 
         def entries(ids):
             result = []
@@ -212,30 +161,17 @@ class NavigationModel:
                 meta = self.meta_map[item_id]
                 if meta['type'] in ('file', 'link'):
                     value = meta['path']
-                    if meta['type'] == 'file':
-                        if item_id in seen or not (self.docs_dir / item_id).is_file():
-                            raise ValueError(f'重复或失效的文章：{item_id}，请重新扫描。')
-                        seen.add(item_id)
                 else:
                     children = tree.get_children(item_id)
-                    if not children:
-                        raise ValueError(f"「{meta['name']}」为空，请加入文章或移除此分组。")
-                    value = entries(children)
-                    if meta.get('flatten') and len(children) == 1 and self.meta_map[children[0]]['type'] == 'file':
+                    if meta['type'] == 'dir' and len(children) == 1 and self.meta_map[children[0]]['type'] == 'file':
                         value = self.meta_map[children[0]]['path']
+                    else:
+                        value = entries(children)
                 result.append({meta['name']: value})
             return result
 
         nav = entries(tree.get_roots())
-        if seen != self.scanned:
-            raise ValueError('遗漏文章：' + '、'.join(sorted(self.scanned - seen)))
-        return nav
-
-    def save_to_yaml(self, tree):
-        nav = self.preview(tree)
         original, config = self._read_config()
-        if config.get('nav') != self._loaded_nav:
-            raise ValueError('导航已被其他程序更改，请重新扫描后再保存。')
         document = yaml.compose(original)
         nav_yaml = yaml.safe_dump({'nav': nav}, allow_unicode=True, sort_keys=False)
         lines = original.splitlines(keepends=True)
@@ -260,7 +196,6 @@ class NavigationModel:
             temporary.write_text(contents, encoding='utf-8')
             shutil.copy2(self.config_file, str(self.config_file) + '.bak')
             os.replace(temporary, self.config_file)
-            self._loaded_nav = nav
         finally:
             temporary.unlink(missing_ok=True)
         return True
