@@ -9,7 +9,7 @@ site_description: 通信学习
 ## [top]
 theme:
   name: material
-  custom_dir: docs/mkdocs/overrides
+  custom_dir: overrides
   font:
     text: Noto Sans SC
     code: JetBrains Mono
@@ -66,7 +66,6 @@ plugins:
         - zh
         - en
       separator: '[\s\-,:!=\[\]()"/]+|(?!\b)(?=[A-Z][a-z])|\.(?!\d)|&[lg]t;'
-  - tags: # 给单篇文章添加标签 https://squidfunk.github.io/mkdocs-material/setup/setting-up-tags/?h=tags
   - git-revision-date-localized: # 日期显示
       # ["date","datetime","iso_date","iso_datetime","timeago","custom"]
       type: timeago
@@ -106,7 +105,7 @@ extra_javascript:
   # 阅读进度条 + 返回顶部增强
   - mkdocs/js/extra.js
 extra_css:
-  - https://cdn.jsdelivr.net/gh/sviptzk/StaticFile_HEXO@latest/butterfly/css/macWhite.css
+  - https://cdn.jsdelivr.net/gh/sviptzk/StaticFile_HEXO@3.5.1/butterfly/css/macWhite.css
   - mkdocs/css/1.css
 
 
@@ -136,12 +135,12 @@ nav:
   - 基础语法: 计算机/基础语法.md
   - Linux: 计算机/Linux.md
   - 数据结构: 计算机/数据结构.md
-  - AI: 计算机/AI.md
   - 算法: 计算机/算法.md
   - 图论: 计算机/图论.md
   - Git: 计算机/Git.md
   - 书签: 计算机/书签.md
   - Learning Demo: 计算机/Learning Demo.md
+  - AI: 计算机/AI.md
 - 数学:
   - 首页: 数学/index.md
   - 工具软件: 数学/Mathtools.md

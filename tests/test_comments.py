@@ -6,7 +6,7 @@ from jinja2 import Environment, FileSystemLoader
 
 class CommentTemplateTests(unittest.TestCase):
     def setUp(self):
-        overrides = Path(__file__).resolve().parents[1] / 'docs/mkdocs/overrides'
+        overrides = Path(__file__).resolve().parents[1] / 'overrides'
         self.template = Environment(loader=FileSystemLoader(overrides)).get_template(
             'partials/comments.html'
         )

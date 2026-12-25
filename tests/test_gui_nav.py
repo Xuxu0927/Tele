@@ -107,8 +107,84 @@ class ManualNavigationTests(unittest.TestCase):
         self.article('note.assets/hidden.md')
         core, tree = self.load()
         self.assertEqual(tree.get_roots(), ['keep.md'])
-        core.save_to_yaml(tree)
+        changes = core.preview(tree).changes
+        self.assertEqual(changes.removed, ['course/lesson.md'])
+        self.assertEqual(changes.added, ['keep.md'])
+        with self.assertRaisesRegex(ValueError, '移除'):
+            core.save_to_yaml(tree)
+        core.save_to_yaml(tree, allow_removals=True)
         self.assertEqual(yaml.safe_load(self.config.read_text(encoding='utf-8'))['nav'], [{'keep': 'keep.md'}])
+
+    def test_preview_names_order_and_no_write(self):
+        self.article('course/other.md')
+        core, tree = self.load()
+        core.save_to_yaml(tree)
+        core, tree = self.load()
+        before = self.config.read_bytes()
+        core.rename_item('course/lesson.md', '第一课')
+        tree.nodes['course']['children'].reverse()
+        preview = core.preview(tree)
+        self.assertEqual(preview.nav[0]['课程'][-1], {'第一课': 'course/lesson.md'})
+        self.assertEqual(len(preview.changes.renamed), 1)
+        self.assertTrue(preview.changes.reordered)
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_stale_editor_cannot_overwrite_another_save(self):
+        a, first = self.load()
+        b, second = self.load()
+        a.rename_item('course', '课程 A')
+        a.save_to_yaml(first)
+        saved = self.config.read_bytes()
+        b.rename_item('course', '课程 B')
+        with self.assertRaisesRegex(ValueError, '重新扫描'):
+            b.save_to_yaml(second)
+        self.assertEqual(self.config.read_bytes(), saved)
+        self.assertEqual(len(a.backups()), 1)
+
+    def test_changed_documents_require_rescan(self):
+        core, tree = self.load()
+        self.article('another.md')
+        with self.assertRaisesRegex(ValueError, '重新扫描'):
+            core.save_to_yaml(tree)
+        core, tree = self.load()
+        (self.docs / 'another.md').unlink()
+        with self.assertRaisesRegex(ValueError, '重新扫描'):
+            core.save_to_yaml(tree)
+
+    def test_no_saving_an_incomplete_tree_or_an_empty_scan(self):
+        core, _ = self.load()
+        with self.assertRaises(ValueError):
+            core.save_to_yaml(TreeDataAdapter([]), allow_removals=True)
+        (self.docs / 'course/lesson.md').unlink()
+        core, tree = self.load()
+        with self.assertRaises(ValueError):
+            core.save_to_yaml(tree, allow_removals=True)
+
+    def test_rolling_backups_restore_only_navigation_after_preview(self):
+        core, tree = self.load()
+        for i in range(13):
+            core.rename_item('course', f'课程 {i}')
+            core.save_to_yaml(tree)
+        backups = core.backups()
+        self.assertEqual(len(backups), 10)
+        self.assertIn('课程 11', backups[0].read_text('utf8'))
+        self.assertIn('课程 2', backups[-1].read_text('utf8'))
+        self.config.write_text(self.config.read_text('utf8').replace('Test', 'Changed'), 'utf8')
+        original = self.config.read_bytes()
+        restored = TreeDataAdapter(core.get_merged_tree_data(backup=backups[-1]))
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertEqual(core.preview(restored).nav, [{'课程 2': 'course/lesson.md'}])
+        core.save_to_yaml(restored)
+        self.assertEqual(yaml.safe_load(self.config.read_text('utf8'))['site_name'], 'Changed')
+
+    def test_unrelated_config_change_after_preview_cancels_save(self):
+        core, tree = self.load()
+        core.preview(tree)
+        changed = self.config.read_bytes() + b'# other app\n'
+        self.config.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError, '重新扫描'):
+            core.save_to_yaml(tree)
+        self.assertEqual(self.config.read_bytes(), changed)
 
     def test_invalid_config_is_not_overwritten(self):
         original = 'site_name: Test\nnav: [invalid\n'

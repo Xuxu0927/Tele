@@ -2,10 +2,8 @@ name: Publish to GitHub Pages
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
 
-# 1. 自动取消旧构建
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -19,29 +17,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 365  # 足够 git-revision-date-localized 显示 timeago
-
-      # 2. 启用 Python + pip 缓存
+          # 检查本次推送中的合并记录，同时保留文章作者和日期信息。
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
-          python-version-file: '.python-version'
-          cache: 'pip'
+          python-version-file: .python-version
+          cache: pip
 
-      # 3. 缓存 MkDocs 构建产物 (site/)，避免重复构建未变更页面
-      - uses: actions/cache@v4
-        with:
-          path: .cache
-          key: mkdocs-cache-${{ runner.os }}-${{ hashFiles('docs/**') }}
-          restore-keys: |
-            mkdocs-cache-${{ runner.os }}-
-
-      # 4. 安装依赖
-      - run: python -m pip install -r requirements.txt
-
-      - name: Check dependencies and regression tests
+      - name: 安装并检查依赖
         run: |
+          python -m pip install -r requirements.txt
           python -m pip check
-          python -m unittest discover -s tests -v
 
-      # 5. 构建并部署
-      - run: mkdocs gh-deploy --force
+      - name: 运行回归测试
+        run: python -m unittest discover -s tests -v
+
+      - name: 检查文章、资源变更和导航
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: python site_checks.py --base "$BEFORE"
+
+      - name: 严格构建并核对生成页面
+        run: |
+          mkdocs build --strict --site-dir site
+          python site_checks.py --site site
+
+      # 直接发布刚刚检查过的目录，避免再构建一次。
+      - name: 发布到 gh-pages
+        env:
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: ghp-import --no-jekyll --push --force --branch gh-pages --message "Deploy ${GITHUB_SHA}" site

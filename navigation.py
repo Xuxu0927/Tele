@@ -1,12 +1,105 @@
 """Manual Markdown navigation saved to the project's mkdocs.yml."""
 
+from collections import Counter
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
 import os
-import re
-import shutil
 from pathlib import Path
+import re
+import tempfile
 from urllib.parse import urlsplit
 
 import yaml
+
+
+@dataclass
+class NavigationChanges:
+    added: list[str]
+    removed: list[str]
+    renamed: list[str]
+    reordered: bool
+
+    @property
+    def summary(self):
+        counts = f'新增 {len(self.added)}   移除 {len(self.removed)}   改名 {len(self.renamed)}'
+        return counts + ('   顺序有调整' if self.reordered else '')
+
+
+@dataclass
+class NavigationPreview:
+    nav: list
+    changes: NavigationChanges
+
+
+def _navigation_changes(before, after):
+    """Compare by resource path, including repeated references and directory labels."""
+    def flatten(nodes):
+        labels, groups = {}, {}
+        counts = Counter()
+
+        def visit(items):
+            leaves = []
+            for node in items:
+                if 'path' in node:
+                    path = node['path']
+                    counts[path] += 1
+                    key = (path, counts[path])
+                    leaves.append(key)
+                    labels[key] = node['name']
+                else:
+                    children = visit(node['children'])
+                    groups[frozenset(children)] = node['name']
+                    leaves.extend(children)
+            return leaves
+
+        visit(nodes)
+        return labels, groups
+
+    old, old_groups = flatten(before)
+    new, new_groups = flatten(after)
+    renamed = []
+    for source, dest in ((old_groups, new_groups), (old, new)):
+        for key in source:
+            if key in dest and dest[key] != source[key]:
+                renamed.append(f'{source[key]} → {dest[key]}')
+    return NavigationChanges(
+        added=[key[0] for key in new if key not in old],
+        removed=[key[0] for key in old if key not in new],
+        renamed=renamed,
+        reordered=[k for k in old if k in new] != [k for k in new if k in old],
+    )
+
+
+def atomic_write(path, data):
+    """Write in the same directory so replacement never exposes partial contents."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def _save_lock(directory):
+    # The operating system releases the lock on close, even on a crash.
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / 'save.lock').open('a+b') as lock:
+        lock.seek(0)
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError('另一个窗口正在保存，请稍后重新扫描。') from exc
+        yield
 
 
 class NavigationModel:
@@ -27,15 +120,16 @@ class NavigationModel:
     def _natural_sort(value):
         return [int(part) if part.isdigit() else part.casefold() for part in re.split(r'(\d+)', value)]
 
-    def _read_config(self):
-        text = self.config_file.read_text(encoding='utf-8-sig')
+    def _read_config(self, path=None):
+        raw = (path or self.config_file).read_bytes()
+        text = raw.decode('utf-8-sig')
         try:
             config = yaml.safe_load(text) or {}
         except yaml.YAMLError as error:
             raise ValueError(f'mkdocs.yml 配置有误：{error}') from error
         if not isinstance(config, dict):
             raise ValueError('mkdocs.yml 必须是配置映射。')
-        return text, config
+        return raw, config
 
     def _history(self, entries):
         if not isinstance(entries, list):
@@ -120,16 +214,45 @@ class NavigationModel:
             disk.clear()
         return result
 
-    def get_merged_tree_data(self):
+    @property
+    def state_dir(self):
+        return self.config_file.parent / '.tele'
+
+    def backups(self):
+        paths = (self.state_dir / 'backups').glob('mkdocs-*.yml')
+        return sorted((p for p in paths if re.fullmatch(r'mkdocs-\d{8}-\d{12}\.yml', p.name)),
+                      reverse=True)
+
+    @staticmethod
+    def _page_paths(items):
+        for key, data in items.items():
+            if data['type'] == 'file':
+                yield key
+            else:
+                yield from NavigationModel._page_paths(data['children'])
+
+    def get_merged_tree_data(self, backup=None):
         if not self.docs_dir.is_dir():
             raise FileNotFoundError(f'找不到目录：{self.docs_dir}')
-        _, config = self._read_config()
-        history = self._history(config.get('nav') or [])
+        raw, config = self._read_config()
+        original = self._history(config.get('nav') or [])
+        history = original
+        if backup is not None:
+            _, old = self._read_config(backup)
+            if not isinstance(old.get('nav'), list):
+                raise ValueError('此备份没有可恢复的导航。')
+            history = self._history(old['nav'])
         disk = self._scan(self.docs_dir)
-        known_paths = {path for item in history for path in self._references(item)}
-        self.meta_map.clear()
-        self.known_paths = known_paths
-        result = self._merge(history, disk)
+        scanned = set(self._page_paths(disk))
+        known_paths = {path for item in original for path in self._references(item)}
+        previous = self.meta_map, self.known_paths
+        self.meta_map, self.known_paths = {}, known_paths
+        try:
+            result = self._merge(history, disk)
+        except Exception:
+            self.meta_map, self.known_paths = previous
+            raise
+        self._original, self._history_at_load, self._scanned = raw, original, scanned
         self._loaded = True
         return result
 
@@ -151,7 +274,7 @@ class NavigationModel:
             self.meta_map[changed_id]['name'] = name
         return changed
 
-    def save_to_yaml(self, tree):
+    def preview(self, tree):
         if not self._loaded:
             raise ValueError('请先成功读取目录，再保存导航。')
 
@@ -171,7 +294,33 @@ class NavigationModel:
             return result
 
         nav = entries(tree.get_roots())
-        original, config = self._read_config()
+        if not nav:
+            raise ValueError('目录为空，已阻止覆盖配置。请检查 docs 目录。')
+        expected = self._scanned
+        actual = [path for item in self._history(nav) for path in self._references(item)
+                  if path.lower().endswith('.md')]
+        if set(actual) != expected or len(actual) != len(expected):
+            raise ValueError('文章有遗漏或重复，请重新扫描。')
+        return NavigationPreview(nav, _navigation_changes(self._history_at_load, self._history(nav)))
+
+    def assert_current(self):
+        if not self._loaded or self.config_file.read_bytes() != self._original:
+            raise ValueError('mkdocs.yml 已被其他窗口或程序修改。请重新扫描后再保存。')
+        if set(self._page_paths(self._scan(self.docs_dir))) != self._scanned:
+            raise ValueError('文档路径已经变化，请重新扫描后再保存。')
+
+    def save_to_yaml(self, tree, *, allow_removals=False):
+        preview = self.preview(tree)
+        if preview.changes.removed and not allow_removals:
+            raise ValueError('导航将移除已有条目，请先查看并确认变更。')
+        with _save_lock(self.state_dir):
+            self.assert_current()
+            self._write_nav(preview.nav)
+        return True
+
+    def _write_nav(self, nav):
+        original = self._original.decode('utf-8-sig')
+        config = yaml.safe_load(original) or {}
         document = yaml.compose(original)
         nav_yaml = yaml.safe_dump({'nav': nav}, allow_unicode=True, sort_keys=False)
         lines = original.splitlines(keepends=True)
@@ -191,11 +340,21 @@ class NavigationModel:
         expected = {**config, 'nav': nav}
         if yaml.safe_load(contents) != expected:
             raise ValueError('保存验证失败，原配置未更改。')
-        temporary = self.config_file.with_name(self.config_file.name + '.tmp')
-        try:
-            temporary.write_text(contents, encoding='utf-8')
-            shutil.copy2(self.config_file, str(self.config_file) + '.bak')
-            os.replace(temporary, self.config_file)
-        finally:
-            temporary.unlink(missing_ok=True)
-        return True
+        newline = '\r\n' if '\r\n' in original else '\n'
+        if newline != '\n':
+            contents = contents.replace('\r\n', '\n').replace('\n', newline)
+        encoding = 'utf-8-sig' if self._original.startswith(b'\xef\xbb\xbf') else 'utf-8'
+        encoded = contents.encode(encoding)
+        stamp = datetime.now().strftime('%Y%m%d-%H%M%S%f')
+        backup = self.state_dir / 'backups' / f'mkdocs-{stamp}.yml'
+        atomic_write(backup, self._original)
+        atomic_write(self.config_file.with_name(self.config_file.name + '.bak'), self._original)
+        self.assert_current()
+        atomic_write(self.config_file, encoded)
+        self._original, self._history_at_load = encoded, self._history(nav)
+        for old in self.backups()[10:]:
+            try:
+                old.unlink(missing_ok=True)
+            except OSError:
+                # Never report a completed configuration write as failed on cleanup.
+                pass

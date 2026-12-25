@@ -12,10 +12,8 @@ build/
 site/
 mkdocs_fast.yml
 
-# Binary / compiled
-
-
-# Backup files
+# Navigation editor, local previews and rolling backups
+.tele/
 *.bak
 
 # IDE
